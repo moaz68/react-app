@@ -13,7 +13,7 @@ const ADMIN_PASSWORD = 'kano15@Xel';
 const FB_LINK = 'https://www.facebook.com/share/1DTuz2JnMD/';
 const MAX_ATTEMPTS = 3;
 const LOCKOUT_TIME = 10 * 60 * 1000;
-const SHEETS_API_URL = 'https://script.google.com/macros/s/AKfycbzizpBBDx6dYFCfLnqnjtPaVoSup2E59MqSBHXfEapcRyMji2noIeL94vYAIiLN12_5/exec';
+const SHEETS_API_URL = 'https://script.google.com/macros/s/AKfycbw3UFFrm-s6pwiKBPpqGU82DhhBBAzfJ6dDEqCg-pY2-pLt6cnA4nHtKWtCj4oDIMhP/exec';
 // Shared token to include in requests (server checks this)
 const SHEETS_TOKEN = 'Kano2026_Secure_Auth';
 
@@ -46,6 +46,8 @@ const App = () => {
   
   const [cart, setCart] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [remoteOrders, setRemoteOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
   const [view, setView] = useState('store'); 
   const [adminSubView, setAdminSubView] = useState('manage');
   const [darkMode, setDarkMode] = useState(true);
@@ -142,6 +144,57 @@ const App = () => {
     setCustomerInfo({ ...customerInfo, name: newUser.name });
     setShowUserModal(false);
   };
+
+  // Fetch remote orders from the Google Sheets Web App when admin -> orders view is opened
+  useEffect(() => {
+    let cancelled = false;
+    const fetchOrders = async () => {
+      if (!(view === 'admin' && adminSubView === 'orders')) return;
+      setOrdersLoading(true);
+      try {
+        const res = await fetch(SHEETS_API_URL);
+        const json = await res.json().catch(() => null);
+        let rows = [];
+        if (!json) rows = [];
+        else if (Array.isArray(json)) rows = json;
+        else if (Array.isArray(json.data)) rows = json.data;
+        else if (Array.isArray(json.rows)) rows = json.rows;
+        else if (Array.isArray(json.orders)) rows = json.orders;
+
+        // If rows is array of arrays (sheet rows), map to objects using expected columns
+        const mapped = rows.map(r => {
+          if (!r) return null;
+          if (Array.isArray(r)) {
+            // assume [timestamp, name, phone, address, product]
+            return {
+              timestamp: r[0],
+              name: r[1],
+              phone: r[2],
+              address: r[3],
+              product: r[4],
+            };
+          }
+          // assume object with expected keys
+          return {
+            timestamp: r.timestamp || r.Time || r.date || r[0] || '',
+            name: r.name || r.Name || r.customer || r[1] || '',
+            phone: r.phone || r.Phone || r[2] || '',
+            address: r.address || r.Address || r[3] || '',
+            product: r.product || r.Product || r.items || r[4] || '',
+          };
+        }).filter(Boolean);
+
+        if (!cancelled) setRemoteOrders(mapped);
+      } catch (err) {
+        console.error('Failed to fetch remote orders', err);
+        if (!cancelled) setRemoteOrders([]);
+      } finally {
+        if (!cancelled) setOrdersLoading(false);
+      }
+    };
+    fetchOrders();
+    return () => { cancelled = true; };
+  }, [view, adminSubView]);
 
   // --- Google Sheets helper (uses top-level SHEETS_API_URL) ---
   const sendOrderToSheet = async (payload) => {
@@ -724,33 +777,30 @@ const App = () => {
                     <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.9rem' }}>
                       <thead>
                         <tr style={{ borderBottom: `1px solid ${surfaceBorder}` }}>
-                          {['العميل', 'الطلب', 'الإجمالي', 'الحالة'].map(h => (
+                          {['الاسم', 'الهاتف', 'العنوان', 'المنتج', 'الوقت'].map(h => (
                             <th key={h} style={{ padding: '16px', color: textMuted, fontWeight: 700 }}>{h}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
-                        {orders.length === 0 ? (
-                          <tr><td colSpan={4} style={{ textAlign: 'center', padding: '40px', color: textMuted }}>لا توجد طلبات بعد</td></tr>
-                        ) : orders.map(order => (
-                          <tr key={order.id} style={{ borderBottom: `1px solid ${surfaceBorder}` }}>
+                        {ordersLoading ? (
+                          <tr><td colSpan={5} style={{ textAlign: 'center', padding: '40px', color: textMuted }}>Loading...</td></tr>
+                        ) : (remoteOrders.length === 0 ? (
+                          <tr><td colSpan={5} style={{ textAlign: 'center', padding: '40px', color: textMuted }}>No orders found</td></tr>
+                        ) : remoteOrders.map((order, idx) => (
+                          <tr key={order.id || idx} style={{ borderBottom: `1px solid ${surfaceBorder}` }}>
                             <td style={{ padding: '14px 16px' }}>
-                              <div style={{ fontWeight: 800 }}>{order.customer.name}</div>
-                              <div style={{ fontSize: '11px', color: textMuted }}>{order.customer.phone}</div>
+                              <div style={{ fontWeight: 800 }}>{order.name || '-'}</div>
                             </td>
-                            <td style={{ padding: '14px 16px', maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {order.items.map(i => i.name).join(', ')}
-                            </td>
-                            <td style={{ padding: '14px 16px', fontWeight: 900, color: '#d97706' }}>{order.total} ج.م</td>
-                            <td style={{ padding: '14px 16px' }}>
-                              <span style={{
-                                padding: '4px 12px', borderRadius: '20px', fontSize: '11px', fontWeight: 800,
-                                background: order.status === 'ملغي' ? '#450a0a' : '#052e16',
-                                color: order.status === 'ملغي' ? '#fca5a5' : '#86efac',
-                              }}>{order.status}</span>
-                            </td>
+                            <td style={{ padding: '14px 16px' }}>{order.phone || '-'}</td>
+                            <td style={{ padding: '14px 16px', maxWidth: '260px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{order.address || '-'}</td>
+                            <td style={{ padding: '14px 16px', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{order.product || '-'}</td>
+                            <td style={{ padding: '14px 16px' }}>{(function(ts){
+                                try { const d = new Date(ts); if (!isNaN(d)) return d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG'); } catch(e){}
+                                return String(ts || '');
+                              })(order.timestamp)}</td>
                           </tr>
-                        ))}
+                        ))) }
                       </tbody>
                     </table>
                   </div>
